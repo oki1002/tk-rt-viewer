@@ -88,7 +88,7 @@ class ImageViewAxes(Axes):
         if anchor is not None and old_x > 0 and old_y > 0:
             cx = anchor[0] + (cx - anchor[0]) * new_x / old_x
             cy = anchor[1] + (cy - anchor[1]) * new_y / old_y
-        self._set_view(cx, cy, new_x, new_y)
+        self._apply_view(cx, cy, new_x, new_y)
 
     def view_center(self) -> tuple[float, float]:
         """Return the data coordinates of the centre of the current view."""
@@ -107,7 +107,7 @@ class ImageViewAxes(Axes):
         span_x, span_y = self._spans()
         if span_x <= 0 or span_y <= 0:
             return
-        self._set_view(cx, cy, span_x, span_y)
+        self._apply_view(cx, cy, span_x, span_y)
 
     # ------------------------------------------------------------------
     # Internals
@@ -143,11 +143,15 @@ class ImageViewAxes(Axes):
         else:
             span_x = span_y / ratio
 
-        self._set_view(cx, cy, span_x, span_y)
+        self._apply_view(cx, cy, span_x, span_y)
         self._conformed = (self.get_xlim(), self.get_ylim(), ratio)
 
-    def _set_view(self, cx: float, cy: float, span_x: float, span_y: float) -> None:
-        """Set the limits around a centre, clamped to the slice, keeping inversion."""
+    def _apply_view(self, cx: float, cy: float, span_x: float, span_y: float) -> None:
+        """Set the limits around a centre, clamped to the slice, keeping inversion.
+
+        Not named ``_set_view``: that name belongs to Matplotlib's Axes, which
+        the navigation toolbar calls with one saved-view argument.
+        """
         if self._image_extent is not None:
             x0, x1, y0, y1 = self._image_extent
             cx = _clamp_center(cx, span_x, x0, x1)

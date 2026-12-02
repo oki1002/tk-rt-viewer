@@ -22,7 +22,7 @@ The distribution name on PyPI is `tk-rt-viewer`; the import package is
 - **Observer-pattern state management** — All view state lives in `SliceViewerState`; the widget reacts to changes without polling.
 - **SimpleITK-native coordinates** — Physical LPS coordinates, origin, spacing, and direction cosines are preserved throughout; axis reordering between SimpleITK and NumPy conventions is handled internally by the library.
 - **Interactive navigation** — Crosshair drag, mouse wheel (direction reversible), and keyboard (↑ / ↓ / PageUp / PageDown).
-- **Per-view zoom and pan** — Ctrl + mouse wheel zooms the view under the pointer about the pointer, and dragging with the middle button (the wheel pressed) pans it; each view keeps its own zoom factor and position. The views fill their layout cells, so a zoomed slice uses the whole cell.
+- **Per-view zoom and pan** — Ctrl + mouse wheel zooms the view under the pointer about the pointer, and dragging with the middle button (the wheel pressed) pans it; each view keeps its own zoom factor and position; the toolbar's Home button fits every view again. The views fill their layout cells, so a zoomed slice uses the whole cell.
 - **Independent window / level per image** — The primary and secondary images each carry their own display window, so a PET, MR, or dose overlay can be windowed without disturbing the CT underneath. The secondary follows the primary until an override is set. Right-click drag adjusts whichever image is targeted: horizontal → window width (WW), vertical → window centre (WL).
 - **RT-STRUCT support** — ROI masks stored in `StructureSet` (keyed by integer ROI number); contour overlay with optional semi-transparent fill; brush tool for mask editing.
 - **ROI operations** — Shape-based inter-slice interpolation, true Euclidean margins (uniform or 6-direction anisotropic), Gaussian smoothing, and boolean operations (union / intersection / subtraction).
@@ -737,6 +737,11 @@ moved off the slice. Each view pans independently, and panning also works
 while the brush tool is active. `reset_zoom()` fits the view again, which
 undoes the pan as well. A view keeps its position across a figure resize and
 starts fitted when a new primary image is loaded or the layout is switched.
+
+The toolbar's Home button does the same as `reset_zoom()`: it fits every view,
+undoing Ctrl + wheel zoom and middle-button pan. The toolbar's Back / Forward
+buttons step through the toolbar's own zoom-rectangle and pan history only;
+Ctrl + wheel zoom and middle-button pan are not recorded there.
 
 ```python
 viewer.set_zoom("axial", 2.5)                     # about the view centre

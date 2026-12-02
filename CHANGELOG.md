@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.3.5]
+
+### Fixed
+
+- **The toolbar's Home button works again.** Its click (and Back / Forward)
+  raised `TypeError: ImageViewAxes._set_view() missing 3 required positional
+  arguments`, because `ImageViewAxes` defined a `_set_view(cx, cy, span_x,
+  span_y)` that shadowed Matplotlib's `Axes._set_view(view)`, which the
+  navigation toolbar calls to restore a saved view. The private helper is now
+  `ImageViewAxes._apply_view`, so Matplotlib's own `_get_view` / `_set_view`
+  are inherited again and the toolbar's zoom-rectangle and pan history can be
+  stepped through with Back / Forward.
+- **Home fits the views after Ctrl + wheel zoom and middle-button pan.** Neither
+  goes through the toolbar's view history, so Home had nothing to return to
+  and did nothing. Home now calls `DicomViewer.reset_zoom()` and fits every
+  view. Back / Forward are unchanged: they still replay only the toolbar's own
+  zoom and pan, not the wheel zoom or the middle-button pan.
+- Switching the layout now clears the toolbar's view history, which named the
+  Axes discarded by the switch.
+
 ## [2.3.4]
 
 ### Added

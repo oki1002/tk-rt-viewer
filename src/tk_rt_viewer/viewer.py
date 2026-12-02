@@ -98,6 +98,25 @@ from .state.viewer_state import SliceViewerState
 logger = logging.getLogger(__name__)
 
 
+class _ViewerToolbar(NavigationToolbar2Tk):
+    """Navigation toolbar whose Home button fits every view.
+
+    Ctrl + wheel zoom and middle-button pan do not go through the toolbar's
+    view history, so its own Home would have nothing to return to.
+    """
+
+    def __init__(
+        self, canvas: FigureCanvasTkAgg, window: tk.Widget, on_home: Callable[[], None]
+    ) -> None:
+        # Must be set first: the base class binds the buttons while building
+        self._on_home = on_home
+        super().__init__(canvas, window)
+
+    def home(self, *args) -> None:
+        """Fit the views instead of replaying the toolbar's view history."""
+        self._on_home()
+
+
 class DicomViewer(ttk.Frame):
     """Three-plane MPR viewer widget for Tkinter.
 
@@ -185,7 +204,7 @@ class DicomViewer(ttk.Frame):
             )
         self.canvas = FigureCanvasTkAgg(self.fig, master=self)
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
-        self.toolbar = NavigationToolbar2Tk(self.canvas, self)
+        self.toolbar = _ViewerToolbar(self.canvas, self, on_home=self.reset_zoom)
         self.toolbar.update()
         self.toolbar.pack(side=tk.BOTTOM, fill=tk.X)
 
@@ -764,6 +783,8 @@ class DicomViewer(ttk.Frame):
         self._compositor.cancel_pending()
 
         self.fig.clear()
+        # The toolbar's view history names the Axes that were just discarded
+        self.toolbar.update()
         self._layout_mode = mode
         self.axs, self._dvh_ax = self.layout.build(mode)
         self._reset_artists()

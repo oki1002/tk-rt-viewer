@@ -15,6 +15,7 @@ matplotlib.use("Agg")
 import numpy as np
 import pytest
 import SimpleITK as sitk
+from matplotlib.backend_bases import NavigationToolbar2
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
@@ -564,6 +565,41 @@ class TestImageViewAxesPan:
         axial.pan_to(5.0, 3.0)
         axial.zoom_to(1.0)
         assert axial.view_center() == pytest.approx(fitted)
+
+
+class TestImageViewAxesToolbarCompatibility:
+    """The navigation toolbar saves and restores views through Axes._set_view."""
+
+    def test_toolbar_view_round_trip_restores_the_limits(self) -> None:
+        state = loaded_state((8, 16, 32))
+        axial = zoomable_axes(state, "axial")
+        saved = axial._get_view()
+        axial.zoom_to(4.0)
+        axial.pan_to(5.0, 3.0)
+        axial._set_view(saved)
+        assert axial.get_xlim() == pytest.approx(saved["xlim"])
+        assert axial.get_ylim() == pytest.approx(saved["ylim"])
+
+    def test_toolbar_back_and_home_do_not_raise(self) -> None:
+        state = loaded_state((8, 16, 32))
+        axial = zoomable_axes(state, "axial")
+        toolbar = NavigationToolbar2(axial.figure.canvas)
+        toolbar.push_current()
+        axial.zoom_to(4.0)
+        toolbar.push_current()
+        toolbar.back()
+        assert axial.zoom_factor() == pytest.approx(1.0)
+        toolbar.forward()
+        toolbar.home()
+        assert axial.zoom_factor() == pytest.approx(1.0)
+
+    def test_toolbar_update_drops_the_history_of_discarded_axes(self) -> None:
+        state = loaded_state((8, 16, 32))
+        axial = zoomable_axes(state, "axial")
+        toolbar = NavigationToolbar2(axial.figure.canvas)
+        toolbar.push_current()
+        toolbar.update()
+        assert toolbar._nav_stack() is None
 
 
 class TestKeyboardNavigation:

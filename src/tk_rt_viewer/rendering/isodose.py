@@ -23,7 +23,7 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import BoundaryNorm, ListedColormap, to_rgba
 from matplotlib.image import AxesImage
 
-from ..geometry import AXES
+from ..geometry import VIEW_IDS, view_axis
 from ..isodose_levels import DEFAULT_ISODOSE_LEVELS, to_gy_pairs
 
 if TYPE_CHECKING:
@@ -74,10 +74,10 @@ class IsoDoseOverlay:
         self._state = state
         self._on_artists_changed = on_artists_changed
 
-        self._fill: dict[str, AxesImage | None] = dict.fromkeys(AXES)
-        self._lines: dict[str, LineCollection | None] = dict.fromkeys(AXES)
+        self._fill: dict[str, AxesImage | None] = dict.fromkeys(VIEW_IDS)
+        self._lines: dict[str, LineCollection | None] = dict.fromkeys(VIEW_IDS)
         # Last rendered slice per axis; None forces the next update() to render
-        self._rendered_index: dict[str, int | None] = dict.fromkeys(AXES)
+        self._rendered_index: dict[str, int | None] = dict.fromkeys(VIEW_IDS)
 
         # None = default percentage ladder; [] = hide everything
         self._custom_levels_gy: list[tuple[float, str]] | None = None
@@ -157,9 +157,9 @@ class IsoDoseOverlay:
     # ------------------------------------------------------------------
     def reset(self) -> None:
         """Drop all artist references after ``Axes.clear()`` / a layout rebuild."""
-        self._fill = dict.fromkeys(AXES)
-        self._lines = dict.fromkeys(AXES)
-        self._rendered_index = dict.fromkeys(AXES)
+        self._fill = dict.fromkeys(VIEW_IDS)
+        self._lines = dict.fromkeys(VIEW_IDS)
+        self._rendered_index = dict.fromkeys(VIEW_IDS)
 
     def clear(self, axis: str) -> None:
         """Hide the isodose artists for *axis* and force the next re-render."""
@@ -172,7 +172,7 @@ class IsoDoseOverlay:
         Call after the reference dose, prescription or levels change.
         """
         pairs = self._resolve_levels()
-        for axis in AXES:
+        for axis in VIEW_IDS:
             self._rendered_index[axis] = None
             fill = self._fill[axis]
             if fill is not None and pairs:
@@ -185,7 +185,7 @@ class IsoDoseOverlay:
         if not pairs:
             return
         cmap = self._fill_cmap(pairs, self._fill_alpha())
-        for axis in AXES:
+        for axis in VIEW_IDS:
             fill = self._fill[axis]
             if fill is not None:
                 fill.set_cmap(cmap)
@@ -207,11 +207,11 @@ class IsoDoseOverlay:
             self.clear(axis)
             return
 
-        current_index = self._state.indices[axis]
+        current_index = self._state.indices[view_axis(axis)]
         if self._rendered_index[axis] == current_index:
             return
 
-        full = self._state.get_dose_slice_cached(axis)
+        full = self._state.get_dose_slice_cached(view_axis(axis))
         if full.size == 0 or full.shape[0] < 2 or full.shape[1] < 2:
             # Outside the dose grid: hide, and remember the index
             self._set_visible(axis, False)
@@ -227,7 +227,7 @@ class IsoDoseOverlay:
 
         # Physical centres of the strided samples (indices 0, step, ...).
         # x0 / y0 are pixel *edges*, hence the + 0.5 native pixel
-        x0, x1, y0, y1 = self._state.get_extent(axis)
+        x0, x1, y0, y1 = self._state.get_extent(view_axis(axis))
         full_h, full_w = full.shape
         h, w = raw.shape
         dx = (x1 - x0) / max(full_w, 1)

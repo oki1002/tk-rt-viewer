@@ -48,8 +48,10 @@ from ..events import (
     CONTOUR_CACHE_BUILT,
     CROSSHAIR_CHANGED,
     CROSSHAIR_VISIBLE_CHANGED,
+    DOSE_DIFFERENCE_CHANGED,
     INDEX_CHANGED,
     LAYOUT_MODE_CHANGED,
+    MAIN_VIEW_CHANGED,
     OVERLAY_CONTOURS_CHANGED,
     PHASE_CHANGED,
     PHASES_DATA_LOADED,
@@ -72,6 +74,11 @@ from ..geometry import (
 )
 from ..geometry import AXIS_TO_NUMPY_DIM as _AXIS_TO_NUMPY_DIM
 from ..geometry import AXIS_TO_XYZ_DIM as _AXIS_TO_XYZ_DIM
+from .dose_difference import (
+    DEFAULT_DOSE_TOLERANCE_PERCENT,
+    DoseDifference,
+    compute_dose_difference,
+)
 from .dose_manager import DoseManager
 from .phase_manager import PhaseManager
 from .roi_editor import RoiEditor
@@ -105,6 +112,12 @@ def _same_grid(image: sitk.Image, reference: sitk.Image) -> bool:
         and image.GetSpacing() == reference.GetSpacing()
         and image.GetDirection() == reference.GetDirection()
     )
+
+
+def _check_tolerance(percent: float) -> None:
+    """Raise ``ValueError`` unless the tolerance is finite and not negative."""
+    if not (np.isfinite(percent) and percent >= 0):
+        raise ValueError(f"Dose tolerance must be zero or positive: {percent!r}.")
 
 
 @dataclass(eq=False)
@@ -143,6 +156,8 @@ class SliceViewerState:
         ``"brush_fill_inside_changed"``     — ``(fill: bool)``
         ``"selected_roi_changed"``          — ``(roi_number: int | None)``
         ``"contour_cache_built"``           — ``(roi_number: int)``
+        ``"main_view_changed"``             — ``(axis: str)``
+        ``"dose_difference_changed"``       — ``()``
 
     Use the matching constants in :mod:`tk_rt_viewer.events`
     (e.g. ``events.INDEX_CHANGED``) rather than string literals.
@@ -166,6 +181,12 @@ class SliceViewerState:
 
     # --- Layout ---
     layout_mode: str = "mpr_wide"
+    #: Orientation the layout shows as its main view (``set_main_view``)
+    main_view: str = "axial"
+
+    # --- Dose difference ---
+    #: Dose difference treated as agreement (±%)
+    dose_tolerance_percent: float = DEFAULT_DOSE_TOLERANCE_PERCENT
 
     # --- Window / level ---
     #: Primary image display window as ``(window_width, window_level)``.
@@ -201,6 +222,9 @@ class SliceViewerState:
     _phases: PhaseManager = field(init=False, repr=False)
     _secondary: SecondaryManager = field(init=False, repr=False)
     _dose: DoseManager = field(init=False, repr=False)
+    _dose_difference: DoseDifference | None = field(
+        init=False, repr=False, default=None
+    )
     _rois: RoiManager = field(init=False, repr=False)
     _roi_editor: RoiEditor = field(init=False, repr=False)
 
@@ -263,6 +287,11 @@ class SliceViewerState:
         )
         self._rois = RoiManager(self._cache, lambda: self.primary_image)
         self._roi_editor = RoiEditor(lambda: self._rois.structure_set)
+        if self.main_view not in AXES:
+            raise ValueError(
+                f"Unknown main view: {self.main_view!r}. Expected one of: {AXES}."
+            )
+        _check_tolerance(self.dose_tolerance_percent)
         if self.window_level_target not in WINDOW_LEVEL_TARGETS:
             raise ValueError(
                 f"Unknown window_level_target: {self.window_level_target!r}. "
@@ -277,6 +306,8 @@ class SliceViewerState:
         "window_level_target": "set_window_level_target",
         "prescription_dose": "set_prescription_dose",
         "layout_mode": "set_layout_mode",
+        "main_view": "set_main_view",
+        "dose_tolerance_percent": "set_dose_tolerance_percent",
         "window_level": "set_window_level",
         "crosshair_visible": "set_crosshair_visible",
         "bbox_visible": "set_bbox_visible",
@@ -662,6 +693,8 @@ class SliceViewerState:
         object.__setattr__(self, "secondary_window_level", None)
         self._phases.clear()
         self._dose.clear()
+        had_dose_difference = self._dose_difference is not None
+        self._dose_difference = None
         object.__setattr__(self, "prescription_dose", None)
 
         self._cache.clear_all()
@@ -685,6 +718,8 @@ class SliceViewerState:
         self._notify(ACTIVE_CONTOURS_CHANGED, frozenset())
         self._notify(SECONDARY_IMAGE_DATA_CHANGED, None)
         self._notify(RT_DOSE_CHANGED, None)
+        if had_dose_difference:
+            self._notify(DOSE_DIFFERENCE_CHANGED)
 
         if image is not None:
             x_dim, y_dim, z_dim = image.GetSize()
@@ -967,6 +1002,88 @@ class SliceViewerState:
         return self._dose.get_slice(axis, physical_coord)
 
     # =========================================================
+    # Dose difference
+    # =========================================================
+    @property
+    def dose_difference(self) -> DoseDifference | None:
+        """The displayed dose difference, or ``None``."""
+        return self._dose_difference
+
+    def set_dose_difference(
+        self,
+        reference: sitk.Image,
+        evaluation: sitk.Image,
+        *,
+        tolerance_percent: float | None = None,
+        normalization_gy: float | None = None,
+        evaluation_transform: sitk.Transform | None = None,
+    ) -> None:
+        """Show the difference between a reference and an evaluation dose.
+
+        Higher evaluation dose is red, lower is blue and differences within the
+        tolerance are transparent. The isodose overlay is hidden meanwhile.
+
+        Args:
+            reference: Reference dose (Gy).
+            evaluation: Dose to compare (Gy).
+            tolerance_percent: Agreement range (±%); keeps the current value
+                when omitted.
+            normalization_gy: Dose taken as 100 %; defaults to the prescription
+                dose, else the reference maximum.
+            evaluation_transform: Maps primary points to *evaluation* points.
+
+        Raises:
+            RuntimeError: If no primary image is loaded.
+            ValueError: If the tolerance is negative or the normalization dose
+                is not positive.
+        """
+        if self.primary_image is None:
+            raise RuntimeError("Cannot compare doses: no primary image is loaded.")
+        if tolerance_percent is not None:
+            _check_tolerance(tolerance_percent)
+        if normalization_gy is None and self.prescription_dose:
+            normalization_gy = self.prescription_dose
+
+        self._dose_difference = compute_dose_difference(
+            reference,
+            evaluation,
+            lambda image, transform, fill: self.get_resampled_image(
+                image, transform=transform, default_pixel_value=fill
+            ),
+            evaluation_transform=evaluation_transform,
+            normalization_gy=normalization_gy,
+        )
+        if tolerance_percent is not None:
+            object.__setattr__(self, "dose_tolerance_percent", float(tolerance_percent))
+        self.set_blend_alpha(0.5)
+        self._notify(DOSE_DIFFERENCE_CHANGED)
+
+    def clear_dose_difference(self) -> None:
+        """Remove the dose difference display."""
+        if self._dose_difference is None:
+            return
+        self._dose_difference = None
+        self._notify(DOSE_DIFFERENCE_CHANGED)
+
+    def set_dose_tolerance_percent(self, percent: float) -> None:
+        """Change the agreement range (±%).
+
+        Raises:
+            ValueError: If *percent* is not a finite value of zero or more.
+        """
+        _check_tolerance(percent)
+        if self.dose_tolerance_percent != percent:
+            object.__setattr__(self, "dose_tolerance_percent", float(percent))
+            if self._dose_difference is not None:
+                self._notify(DOSE_DIFFERENCE_CHANGED)
+
+    def get_dose_difference_slice(self, axis: str) -> np.ndarray:
+        """Return the current slice of the difference (%), or an empty array."""
+        if self._dose_difference is None:
+            return np.array([], dtype=np.float32)
+        return self.get_slice_data(self._dose_difference.percent, axis)
+
+    # =========================================================
     # Slice accessors backed by the performance caches
     # =========================================================
     def get_primary_slice_cached(self, axis: str) -> np.ndarray:
@@ -1024,6 +1141,21 @@ class SliceViewerState:
         if self.layout_mode != mode:
             object.__setattr__(self, "layout_mode", mode)
             self._notify(LAYOUT_MODE_CHANGED, mode)
+
+    def set_main_view(self, axis: str) -> None:
+        """Choose the orientation the layout shows as its main view.
+
+        Args:
+            axis: ``"axial"`` / ``"coronal"`` / ``"sagittal"``
+
+        Raises:
+            ValueError: If *axis* is not an axis name.
+        """
+        if axis not in AXES:
+            raise ValueError(f"Unknown main view: {axis!r}. Expected one of: {AXES}.")
+        if self.main_view != axis:
+            object.__setattr__(self, "main_view", axis)
+            self._notify(MAIN_VIEW_CHANGED, axis)
 
     # =========================================================
     # 4DCT phases

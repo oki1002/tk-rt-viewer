@@ -15,7 +15,7 @@ from matplotlib.axes import Axes
 from matplotlib.collections import PathCollection
 from matplotlib.colors import to_rgba
 
-from ..geometry import AXES, mask_slice_to_paths
+from ..geometry import VIEW_IDS, mask_slice_to_paths, view_axis
 
 if TYPE_CHECKING:
     from ..state.viewer_state import SliceViewerState
@@ -40,28 +40,29 @@ class ContourOverlay:
         """
         self._state = state
         self._on_artists_changed = on_artists_changed
-        self._collections: dict[str, PathCollection | None] = dict.fromkeys(AXES)
+        self._collections: dict[str, PathCollection | None] = dict.fromkeys(VIEW_IDS)
 
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
     def draw(
         self,
-        axis: str,
+        view: str,
         ax: Axes,
         override_mask: dict[int, np.ndarray] | None = None,
     ) -> None:
-        """Render every active ROI's contour on *axis* into one PathCollection.
+        """Render every active ROI's contour on *view* into one PathCollection.
 
         ROIs are drawn in ``roi_number`` order (the ``frozenset`` order is not
         stable), so overlapping fills stack consistently.
 
         Args:
-            axis: View axis.
+            view: View id.
             ax: Target Axes.
             override_mask: ``{roi_number: 2-D mask}`` used instead of the
                 stored mask (an in-progress brush stroke); never cached.
         """
+        axis = view_axis(view)
         state = self._state
         effective_override = override_mask or {}
         cache = state.contour_path_cache
@@ -111,7 +112,7 @@ class ContourOverlay:
             edge_colors.extend([color] * len(paths))
             face_colors.extend([face] * len(paths))
 
-        collection = self._collections[axis]
+        collection = self._collections[view]
         if collection is None:
             collection = PathCollection(
                 all_paths,
@@ -120,8 +121,8 @@ class ContourOverlay:
                 linewidths=1.0,
             )
             ax.add_collection(collection, autolim=False)
-            self._collections[axis] = collection
-            self._on_artists_changed(axis)
+            self._collections[view] = collection
+            self._on_artists_changed(view)
         else:
             collection.set_paths(all_paths)
             collection.set_edgecolor(edge_colors)
@@ -149,4 +150,4 @@ class ContourOverlay:
     # ------------------------------------------------------------------
     def reset(self) -> None:
         """Drop the collection references after ``Axes.clear()`` / a layout rebuild."""
-        self._collections = dict.fromkeys(AXES)
+        self._collections = dict.fromkeys(VIEW_IDS)

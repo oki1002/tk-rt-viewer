@@ -84,6 +84,7 @@ tk_rt_viewer/
 │   ├── structure_set.py        # StructureSet, RoiEntry
 │   ├── roi_manager.py          # ROI lifecycle + cache bookkeeping
 │   ├── dose_manager.py         # RT-DOSE in both geometries, Dmax, slice lookup
+│   ├── dose_difference.py      # Reference vs. evaluation dose difference
 │   ├── phase_manager.py        # 4DCT phases with lazy resampling + LRU
 │   ├── secondary_manager.py    # Secondary image as (source, transform)
 │   ├── roi_editor.py           # ROI-number based contour operations
@@ -95,8 +96,9 @@ tk_rt_viewer/
 │   ├── contour_overlay.py      # ContourOverlay (ROI contour paths)
 │   ├── render.py               # RGBA colormap LUT and window/level helpers
 │   ├── isodose.py              # IsoDoseOverlay (fill bands + contour lines)
+│   ├── dose_difference.py      # DoseDifferenceOverlay (red / blue)
 │   ├── dvh.py                  # DvhPanel (cumulative DVH panel)
-│   ├── layout.py               # LayoutManager (single / mpr / mpr_wide layouts)
+│   ├── layout.py               # LayoutManager (single / mpr / mpr_wide / compare layouts)
 │   └── view_axes.py            # ImageViewAxes (fills its cell, 1:1 aspect, zoom, pan)
 ├── registration/
 │   ├── session.py              # RegistrationSession, cropping, resampling
@@ -579,6 +581,23 @@ ref_gy = state.prescription_dose or state.get_dose_fallback_ref_gy() or 0.0
 viewer.set_isodose_lines(to_gy_pairs(levels, ref_gy))
 ```
 
+### Dose difference
+
+```python
+state.set_dose_difference(reference_dose, evaluation_dose, tolerance_percent=5.0)
+state.set_dose_tolerance_percent(3.0)  # change the range without recomputing
+state.clear_dose_difference()          # back to the isodose display
+```
+
+The difference is `(evaluation - reference) / normalization * 100`, where the
+normalization dose is `normalization_gy`, else the prescription dose, else the
+reference maximum (fixed when `set_dose_difference` is called). Higher than
+`+tolerance` is red, lower than `-tolerance` is blue, anything in between is
+transparent, as is the area outside either dose grid. Opacity follows the blend
+slider and the isodose overlay is hidden meanwhile. Both doses are placed by
+their physical coordinates; pass `evaluation_transform` if they are on
+differently positioned images.
+
 ## Registration (fusion)
 
 `tk_rt_viewer.registration` aligns a moving image onto the primary image. It
@@ -703,23 +722,34 @@ handed a transform meaning "do not move".
 
 ## Layout modes
 
-The viewer supports three layout modes controlled via `state.set_layout_mode()`:
+The viewer supports five layout modes controlled via `state.set_layout_mode()`.\n*Main* is the orientation chosen with `state.set_main_view()` (Axial by default):
 
 | Mode | Description |
 |---|---|
-| `"mpr_wide"` | **Default.** Large Axial on the left; Coronal and Sagittal stacked on the right. No DVH panel. |
-| `"mpr"` | 2×2 grid: top row — Axial + DVH panel; bottom row — Coronal + Sagittal. |
-| `"single"` | One Axes filling the whole figure, keyed as `"axial"`. No Coronal, Sagittal, or DVH panel is built. Intended for modalities that only ever have one plane to show (e.g. fluoroscopy). |
+| `"mpr_wide"` | **Default.** Large main view on the left; the other two stacked on the right. No DVH panel. |
+| `"mpr"` | 2×2 grid: top row — main view + DVH panel; bottom row — the other two. |
+| `"single"` | The main view filling the whole figure. No DVH panel. |
+| `"compare_1x2"` | Main view: primary on the left, secondary on the right. |
+| `"compare_2x2"` | Two rows (main view and the next of Axial / Coronal / Sagittal), each primary left, secondary right. |
 
 ```python
 state.set_layout_mode("mpr")       # switch to DVH layout
 state.set_layout_mode("mpr_wide")  # switch back to wide layout
 state.set_layout_mode("single")    # switch to a single full-figure Axes
+
+state.set_main_view("coronal")     # "axial" / "coronal" / "sagittal"
+
+state.set_secondary_image_data(other_image)
+state.set_layout_mode("compare_1x2")  # primary | secondary
 ```
+
+In the compare layouts `viewer.axs` holds the primary views. Zoom and pan are
+shared by each primary / secondary pair, and contours and dose are drawn on
+both.
 
 Everything that operates per-axis (scrolling, window/level, the bounding
 box tool, crosshair, contours, isodose) works unchanged in `"single"` mode
-against the `"axial"` key — host code does not need a separate code path
+against the main view's key (`"axial"` by default) — host code does not need a separate code path
 for it.
 
 ## Zoom, pan and wheel direction
@@ -895,6 +925,12 @@ decoding is opt-in via `max_workers` because rt-utils does not document
 thread safety.
 
 ## Memory model
+
+Rigid and B-spline registration work on the region of the moving image around
+the fixed region (plus `session.MOVING_MARGIN_MM`, 50 mm), so align roughly by
+hand first if the images are further apart than that. Demons skips its finest
+levels above `deformable.DEMONS_MAX_VOXELS` voxels. Passing a `Box3D` region
+is still the most effective way to save memory and time.
 
 Image, mask, and dose slice caches are kept as zero-copy views over their
 `sitk.Image` buffers, so loading a CT or adding ROI masks does not duplicate

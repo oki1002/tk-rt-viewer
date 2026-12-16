@@ -31,6 +31,8 @@ BRUSH_SIZE_MM_CHANGED: Final = "brush_size_mm_changed"
 BRUSH_FILL_INSIDE_CHANGED: Final = "brush_fill_inside_changed"
 SELECTED_ROI_CHANGED: Final = "selected_roi_changed"
 CONTOUR_CACHE_BUILT: Final = "contour_cache_built"
+MAIN_VIEW_CHANGED: Final = "main_view_changed"
+DOSE_DIFFERENCE_CHANGED: Final = "dose_difference_changed"
 
 #: Every event type SliceViewerState may broadcast; ``_notify`` rejects others.
 ALL_EVENTS: Final[frozenset[str]] = frozenset(
@@ -59,5 +61,7 @@ ALL_EVENTS: Final[frozenset[str]] = frozenset(
         BRUSH_FILL_INSIDE_CHANGED,
         SELECTED_ROI_CHANGED,
         CONTOUR_CACHE_BUILT,
+        MAIN_VIEW_CHANGED,
+        DOSE_DIFFERENCE_CHANGED,
     }
 )

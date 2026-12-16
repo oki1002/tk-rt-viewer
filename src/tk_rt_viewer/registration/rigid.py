@@ -15,7 +15,7 @@ import SimpleITK as sitk
 
 from ..geometry import Box3D
 from .params import RigidParams, params_from_resample_transform, resample_transform
-from .session import RegistrationSession, crop_to_box
+from .session import RegistrationSession, crop_moving_to_region, crop_to_box
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +97,10 @@ def configure_metric(
     sample_voxels: int = METRIC_SAMPLE_VOXELS,
 ) -> None:
     """Set the similarity metric, its sampling, and the interpolator."""
+    # Compute gradients at the sample points only, instead of building a
+    # three-component gradient image of the whole volume
+    registration.MetricUseFixedImageGradientFilterOff()
+    registration.MetricUseMovingImageGradientFilterOff()
     match metric:
         case RegistrationMetric.MUTUAL_INFORMATION:
             registration.SetMetricAsMattesMutualInformation(
@@ -142,7 +146,8 @@ def register_rigid(
         RegistrationError: If *box* selects too small a region.
     """
     fixed = sitk.Cast(crop_to_box(session.fixed, box), sitk.sitkFloat32)
-    moving = sitk.Cast(session.moving, sitk.sitkFloat32)
+    initial = resample_transform(params, session.rotation_center)
+    moving = sitk.Cast(crop_moving_to_region(session, fixed, initial), sitk.sitkFloat32)
 
     registration = sitk.ImageRegistrationMethod()
     configure_metric(registration, metric, fixed)
@@ -164,9 +169,7 @@ def register_rigid(
 
     if session.base_transform is not None:
         registration.SetMovingInitialTransform(session.base_transform)
-    registration.SetInitialTransform(
-        resample_transform(params, session.rotation_center), inPlace=False
-    )
+    registration.SetInitialTransform(initial, inPlace=False)
 
     result = registration.Execute(fixed, moving)
     logger.info(

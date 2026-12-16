@@ -27,7 +27,30 @@ VIEW_TO_PIXEL_AXES: dict[str, tuple[str, str]] = {
 }
 
 #: Valid ``DicomViewer`` / ``LayoutManager`` layout mode names.
-LAYOUT_MODES = ("single", "mpr_wide", "mpr")
+LAYOUT_MODES = ("single", "mpr_wide", "mpr", "compare_1x2", "compare_2x2")
+
+#: Layouts showing primary and secondary side by side
+COMPARE_LAYOUT_MODES = ("compare_1x2", "compare_2x2")
+
+# View ids: a primary view is named after its axis; a secondary one adds a suffix
+_SECONDARY_SUFFIX = ":secondary"
+VIEW_IDS = AXES + tuple(f"{axis}{_SECONDARY_SUFFIX}" for axis in AXES)
+
+
+def secondary_view_id(axis: str) -> str:
+    """Return the id of the secondary view for *axis*."""
+    return f"{axis}{_SECONDARY_SUFFIX}"
+
+
+def is_secondary_view(view: str) -> bool:
+    """Return whether *view* is a secondary view."""
+    return view.endswith(_SECONDARY_SUFFIX)
+
+
+def view_axis(view: str) -> str:
+    """Return the axis name of a view id."""
+    return view.removesuffix(_SECONDARY_SUFFIX)
+
 
 #: View axis -> NumPy ``(z, y, x)`` dimension.
 AXIS_TO_NUMPY_DIM: dict[str, int] = {"axial": 0, "coronal": 1, "sagittal": 2}

@@ -4,9 +4,11 @@ Public API (re-exported here)
 -----------------------------
 DicomViewer
     A ``ttk.Frame`` subclass embedding an MPR viewer. Layout is selectable
-    via ``SliceViewerState.layout_mode``: ``"mpr_wide"`` (default; axial
-    large left, coronal/sagittal stacked right), ``"mpr"`` (2x2 grid with a
-    DVH panel), or ``"single"`` (axial only). Supports secondary image
+    via ``SliceViewerState.layout_mode``: ``"mpr_wide"`` (default; main
+    view large left, the other two stacked right), ``"mpr"`` (2x2 grid with
+    a DVH panel), ``"single"``, or ``"compare_1x2"`` / ``"compare_2x2"``
+    (primary and secondary side by side). ``SliceViewerState.set_main_view``
+    picks the main orientation. Supports secondary image
     blending and 4DCT phase overlay via a built-in blend slider.
 
 SliceViewerState
@@ -104,7 +106,7 @@ __all__ = [
     "StructureSet",
     "to_gy_pairs",
 ]
-__version__ = "2.3.5"
+__version__ = "2.4.0"
 
 
 def __getattr__(name: str) -> Any:

@@ -39,6 +39,8 @@ Pan:
     touch the state.
 """
 
+from collections.abc import Callable
+
 import numpy as np
 
 from .. import events
@@ -87,8 +89,11 @@ class ViewerEventHandler:
         viewer: ViewerHost,
         *,
         invert_scroll: bool = False,
+        is_on_secondary_view: Callable[[], bool] = lambda: False,
     ) -> None:
         self.state = state
+        # On a secondary view of a compare layout, W/L drags target the secondary
+        self._is_on_secondary_view = is_on_secondary_view
         self.viewer = viewer
         #: Reverse the wheel direction for slice scrolling only (the brush
         #: size and zoom keep theirs)
@@ -354,7 +359,11 @@ class ViewerEventHandler:
         Shift targets the other image for this drag, when a secondary image
         is loaded.
         """
-        target = self.state.window_level_target
+        target = (
+            "secondary"
+            if self._is_on_secondary_view()
+            else self.state.window_level_target
+        )
         if event.key == "shift" and self.state.secondary_image is not None:
             target = "secondary" if target == "primary" else "primary"
         if target == "secondary" and self.state.secondary_image is None:

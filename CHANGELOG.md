@@ -4,6 +4,40 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.4.0]
+
+### Added
+
+- `SliceViewerState.set_main_view("axial" | "coronal" | "sagittal")` picks the
+  orientation shown large (`mpr_wide`), top left (`mpr`) or alone (`single`).
+  New event: `events.MAIN_VIEW_CHANGED`.
+- Layout modes `"compare_1x2"` and `"compare_2x2"` show the primary image on
+  the left and the secondary image on the right. Slice, crosshair, zoom and
+  pan stay in step, and a right-drag on a secondary view adjusts the secondary
+  window.
+- Dose difference display: `SliceViewerState.set_dose_difference(reference,
+  evaluation, tolerance_percent=5.0)` paints higher dose red, lower dose blue
+  and leaves differences within the tolerance transparent. See also
+  `set_dose_tolerance_percent`, `clear_dose_difference` and
+  `events.DOSE_DIFFERENCE_CHANGED`.
+
+### Changed
+
+- In `"single"` mode the only view is now keyed by the main view. It is still
+  `"axial"` unless `set_main_view` is called.
+- `LayoutManager.build` takes a `main_view` argument (default `"axial"`).
+
+### Fixed
+
+- **Rigid and B-spline registration use far less memory.** The whole moving
+  image was converted to float and ITK built a gradient image over it,
+  whatever the region. The moving image is now cropped to the region (mapped
+  through the initial transform, plus 50 mm) and gradients are computed at
+  the sample points only. Results differ very slightly from 2.3.5.
+- **Demons registration over a large region no longer exhausts memory.** Above
+  `deformable.DEMONS_MAX_VOXELS` voxels the finest pyramid levels are skipped
+  and the displacement field is returned on the coarser grid.
+
 ## [2.3.5]
 
 ### Fixed

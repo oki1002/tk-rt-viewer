@@ -14,7 +14,7 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.image import AxesImage
 
-from ..geometry import AXES
+from ..geometry import VIEW_IDS, is_secondary_view, view_axis
 from .render import GRAY_LUT, build_cmap_lut, slice_to_rgba, window_level_to_clim
 from .view_axes import ImageViewAxes
 
@@ -44,12 +44,13 @@ class ImageLayer:
         self._on_artists_changed = on_artists_changed
         self._request_redraw = request_redraw
 
-        self._primary: dict[str, AxesImage | None] = dict.fromkeys(AXES)
-        self._secondary: dict[str, AxesImage | None] = dict.fromkeys(AXES)
+        self._primary: dict[str, AxesImage | None] = dict.fromkeys(VIEW_IDS)
+        self._secondary: dict[str, AxesImage | None] = dict.fromkeys(VIEW_IDS)
         # Reused RGBA buffers per axis and layer; cleared on reset()
-        self._primary_buffers: dict[str, np.ndarray | None] = dict.fromkeys(AXES)
-        self._secondary_buffers: dict[str, np.ndarray | None] = dict.fromkeys(AXES)
+        self._primary_buffers: dict[str, np.ndarray | None] = dict.fromkeys(VIEW_IDS)
+        self._secondary_buffers: dict[str, np.ndarray | None] = dict.fromkeys(VIEW_IDS)
         self._secondary_lut = self._build_secondary_lut()
+        self._secondary_view_lut = self._build_secondary_view_lut()
 
     # ------------------------------------------------------------------
     # Artist access
@@ -75,10 +76,10 @@ class ImageLayer:
 
     def reset(self) -> None:
         """Drop every artist reference and buffer after ``Axes.clear()``."""
-        self._primary = dict.fromkeys(AXES)
-        self._secondary = dict.fromkeys(AXES)
-        self._primary_buffers = dict.fromkeys(AXES)
-        self._secondary_buffers = dict.fromkeys(AXES)
+        self._primary = dict.fromkeys(VIEW_IDS)
+        self._secondary = dict.fromkeys(VIEW_IDS)
+        self._primary_buffers = dict.fromkeys(VIEW_IDS)
+        self._secondary_buffers = dict.fromkeys(VIEW_IDS)
 
     # ------------------------------------------------------------------
     # Secondary colour table
@@ -91,47 +92,80 @@ class ImageLayer:
         )
 
     def rebuild_secondary_lut(self) -> None:
-        """Recreate the secondary LUT from the current cmap and blend alpha."""
+        """Recreate the secondary LUTs from the current cmap and blend alpha."""
         self._secondary_lut = self._build_secondary_lut()
+        self._secondary_view_lut = self._build_secondary_view_lut()
+
+    def _build_secondary_view_lut(self) -> np.ndarray:
+        """Build the opaque LUT used by secondary views in compare layouts."""
+        return build_cmap_lut(self._state.secondary_image_cmap, alpha=1.0)
 
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
-    def update(self, axis: str, ax: Axes) -> None:
-        """Update (or create) the base-image artists for *axis*.
+    def update(self, view: str, ax: Axes, *, blend: bool = True) -> None:
+        """Update (or create) the base-image artists for *view*.
 
         Both images get pre-composed RGBA data (see :mod:`.render`), so a
         window/level change re-enters this method rather than ``set_clim``.
+
+        Args:
+            view: View id. A secondary view shows the secondary image alone.
+            ax: Target Axes.
+            blend: ``False`` hides the secondary overlay on a primary view
+                (the compare layouts).
         """
         state = self._state
+        axis = view_axis(view)
         primary_data = state.get_primary_slice_cached(axis)
-        secondary_data = state.get_secondary_slice_cached(axis)
 
         if primary_data.size == 0:
-            self._clear_axis(axis)
+            self._clear_axis(view)
             return
 
         extent = state.get_extent(axis)
-        rgba = slice_to_rgba(
-            primary_data,
-            *window_level_to_clim(state.window_level),
-            GRAY_LUT,
-            out=self._primary_buffers[axis],
-        )
-        self._primary_buffers[axis] = rgba
+        if is_secondary_view(view):
+            rgba = self._secondary_view_rgba(view, axis, primary_data.shape)
+        else:
+            rgba = slice_to_rgba(
+                primary_data,
+                *window_level_to_clim(state.window_level),
+                GRAY_LUT,
+                out=self._primary_buffers[view],
+            )
+        self._primary_buffers[view] = rgba
 
-        primary = self._primary[axis]
+        primary = self._primary[view]
         if primary is None:
-            self._primary[axis] = self._create_artist(ax, rgba, extent)
+            self._primary[view] = self._create_artist(ax, rgba, extent)
             self._apply_view_limits(ax, axis, extent)
-            self._on_artists_changed(axis)
+            self._on_artists_changed(view)
         else:
             primary.set_data(rgba)
             if primary.get_extent() != extent:
                 primary.set_extent(extent)
 
-        self._update_secondary(axis, ax, secondary_data, extent)
-        self._request_redraw(axis)
+        if blend and not is_secondary_view(view):
+            self._update_secondary(
+                view, ax, state.get_secondary_slice_cached(axis), extent
+            )
+        self._request_redraw(view)
+
+    def _secondary_view_rgba(
+        self, view: str, axis: str, shape: tuple[int, ...]
+    ) -> np.ndarray:
+        """Return the RGBA of a secondary view (black without a secondary)."""
+        data = self._state.get_secondary_slice_cached(axis)
+        if data.size == 0:
+            black = np.zeros((*shape, 4), dtype=np.uint8)
+            black[..., 3] = 255
+            return black
+        return slice_to_rgba(
+            data,
+            *window_level_to_clim(self._state.effective_secondary_window_level()),
+            self._secondary_view_lut,
+            out=self._primary_buffers[view],
+        )
 
     def _clear_axis(self, axis: str) -> None:
         """Blank both artists for *axis* when there is no primary slice."""

@@ -33,6 +33,7 @@ from .rigid import RegistrationMetric, configure_metric, pyramid_levels
 from .session import (
     MIN_REGION_VOXELS,
     RegistrationSession,
+    crop_moving_to_region,
     crop_to_box,
     moving_chain,
 )
@@ -60,6 +61,10 @@ DEMONS_STANDARD_DEVIATION: float = 1.5
 
 #: Shrink factors for the Demons pyramid, coarsest first.
 DEMONS_SHRINK_FACTORS: tuple[int, ...] = (4, 2, 1)
+
+#: Most voxels a Demons field is computed on. Demons needs over 150 bytes per
+#: voxel, so larger regions skip the finest resolution levels.
+DEMONS_MAX_VOXELS: int = 8_000_000
 
 _HISTOGRAM_LEVELS: int = 1024
 _HISTOGRAM_MATCH_POINTS: int = 7
@@ -131,7 +136,7 @@ def _register_bspline(
             f"Control-point spacing must be positive, got {grid_spacing_mm}."
         )
 
-    moving = sitk.Cast(session.moving, sitk.sitkFloat32)
+    moving = sitk.Cast(crop_moving_to_region(session, fixed, rigid), sitk.sitkFloat32)
     physical_size = [
         size * spacing
         for size, spacing in zip(fixed.GetSize(), fixed.GetSpacing(), strict=True)
@@ -174,6 +179,10 @@ def _register_demons(
 ) -> sitk.Transform:
     """Run multi-resolution Demons over *fixed* and return the displacement field.
 
+    Above :data:`DEMONS_MAX_VOXELS` voxels the finest levels are skipped and the
+    field is returned on the coarser grid, which
+    :class:`~SimpleITK.DisplacementFieldTransform` interpolates.
+
     Demons drives the deformation from intensity differences, so the moving
     image is histogram-matched to the fixed one first; that absorbs an
     exposure or scaling difference between two scans of the same modality,
@@ -192,30 +201,40 @@ def _register_demons(
     matcher.SetNumberOfMatchPoints(_HISTOGRAM_MATCH_POINTS)
     matcher.ThresholdAtMeanIntensityOn()
     moving_matched = matcher.Execute(moving_on_fixed, fixed)
+    del moving_on_fixed
 
     demons = sitk.FastSymmetricForcesDemonsRegistrationFilter()
     demons.SetNumberOfIterations(DEMONS_ITERATIONS)
     demons.SetStandardDeviations(DEMONS_STANDARD_DEVIATION)
     demons.SmoothDisplacementFieldOn()
 
-    # Start from a zero field on the full grid; each level resamples the
-    # previous level's result onto its own grid, so the coarsest level begins
-    # from zero and every later one continues where the last left off.
-    field = sitk.Image(fixed.GetSize(), sitk.sitkVectorFloat64, 3)
-    field.CopyInformation(fixed)
-    for factor in DEMONS_SHRINK_FACTORS:
+    factors = _demons_factors(fixed.GetNumberOfPixels())
+    # Start from a zero field on the coarsest grid; resample it to each level
+    coarsest = _shrink_for_level(fixed, factors[0])
+    field = sitk.Image(coarsest.GetSize(), sitk.sitkVectorFloat64, 3)
+    field.CopyInformation(coarsest)
+    for factor in factors:
         level_fixed = _shrink_for_level(fixed, factor)
         level_moving = sitk.Resample(moving_matched, level_fixed)
         field = demons.Execute(
             level_fixed, level_moving, sitk.Resample(field, level_fixed)
         )
 
-    full_field = sitk.Cast(sitk.Resample(field, fixed), sitk.sitkVectorFloat64)
     logger.info(
         f"Demons registration finished: rms_change={demons.GetRMSChange():.5f}, "
-        f"size={list(fixed.GetSize())}."
+        f"size={list(fixed.GetSize())}, field_size={list(field.GetSize())}."
     )
-    return sitk.DisplacementFieldTransform(full_field)
+    return sitk.DisplacementFieldTransform(field)
+
+
+def _demons_factors(voxels: int) -> tuple[int, ...]:
+    """Return the shrink factors to run for a region of *voxels*, coarsest first."""
+    factors = tuple(
+        factor
+        for factor in DEMONS_SHRINK_FACTORS
+        if voxels / factor**3 <= DEMONS_MAX_VOXELS
+    )
+    return factors or DEMONS_SHRINK_FACTORS[:1]
 
 
 def _shrink_for_level(image: sitk.Image, factor: int) -> sitk.Image:

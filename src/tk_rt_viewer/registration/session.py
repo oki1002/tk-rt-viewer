@@ -30,6 +30,10 @@ logger = logging.getLogger(__name__)
 #: metric has too few samples to mean anything.
 MIN_REGION_VOXELS: int = 4
 
+#: Margin (mm) kept when cropping the moving image for registration. It must
+#: exceed how far the optimiser can move.
+MOVING_MARGIN_MM: float = 50.0
+
 
 @dataclass(frozen=True, eq=False)
 class RegistrationSession:
@@ -186,3 +190,36 @@ def crop_to_box(
         )
     region: sitk.Image = sitk.RegionOfInterest(image, size.tolist(), start.tolist())
     return region
+
+
+def crop_moving_to_region(
+    session: RegistrationSession,
+    region: sitk.Image,
+    initial: sitk.Transform,
+    margin_mm: float = MOVING_MARGIN_MM,
+) -> sitk.Image:
+    """Crop the moving image to where *initial* maps *region*.
+
+    Casting the whole moving image to float costs memory regardless of the
+    size of the region, so rigid and B-spline registration use this crop.
+
+    Args:
+        session: The image pair.
+        region: The fixed image being registered (may already be cropped).
+        initial: Initial transform of fixed points, without the base transform.
+        margin_mm: Margin added to each face of the mapped extent.
+
+    Raises:
+        RegistrationError: If the overlap with the moving image is too small.
+    """
+    corners = []
+    for index in product(*((-0.5, size - 0.5) for size in region.GetSize())):
+        point = initial.TransformPoint(
+            region.TransformContinuousIndexToPhysicalPoint(index)
+        )
+        if session.base_transform is not None:
+            point = session.base_transform.TransformPoint(point)
+        corners.append(point)
+    points = np.array(corners)
+    moving_box = Box3D(as_point(points.min(axis=0)), as_point(points.max(axis=0)))
+    return crop_to_box(session.moving, moving_box, margin_mm)
